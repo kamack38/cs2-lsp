@@ -1,0 +1,42 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "cs2cfg",
+      "camelcase": "Cs2cfg",
+      "title": "CS2 cfg",
+      "scope": "source.cs2cfg",
+      "file-types": [
+        "cfg"
+      ],
+      "injection-regex": "^(cs2cfg|cs2-cfg)$",
+      "class-name": "TreeSitterCs2cfg",
+      "highlights": "queries/highlights.scm",
+      "injections": "queries/injections.scm",
+      "locals": "queries/locals.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Counter-Strike 2 cfg (autoexec.cfg) grammar for tree-sitter",
+    "authors": [
+      {
+        "name": "kamack38"
+      }
+    ],
+    "links": {
+      "repository": "https://github.com/kamack38/cs2-lsp"
+    }
+  },
+  "bindings": {
+    "c": true,
+    "go": false,
+    "java": false,
+    "node": false,
+    "python": false,
+    "rust": true,
+    "swift": false,
+    "zig": false
+  }
+}

@@ -1,0 +1,18 @@
+===================
+Unterminated string
+===================
+
+say "open
+exec a
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (string
+      (string_content)
+      (MISSING """)))
+  (command
+    (command_name)
+    (word)))

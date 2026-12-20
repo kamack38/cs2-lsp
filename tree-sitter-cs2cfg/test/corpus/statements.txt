@@ -1,0 +1,181 @@
+==========
+Empty file
+==========
+
+
+
+---
+
+(source_file)
+
+==============
+Only a comment
+==============
+
+// just a comment
+
+---
+
+(source_file
+  (comment))
+
+=======================
+Cvar with number values
+=======================
+
+sensitivity 2.5
+volume .5
+fps_max 0
+bot_autodifficulty_threshold_low -2.0
+x 1e3
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (number))
+  (command
+    (command_name)
+    (number))
+  (command
+    (command_name)
+    (number))
+  (command
+    (command_name)
+    (number))
+  (command
+    (command_name)
+    (number)))
+
+==============================
+Semicolon separates statements
+==============================
+
+cl_showfps 1; cl_drawhud 0;echo done
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (number))
+  (command
+    (command_name)
+    (number))
+  (command
+    (command_name)
+    (word)))
+
+================
+Trailing comment
+================
+
+cl_crosshairsize 2 // small
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (number))
+  (comment))
+
+=============================
+Comment directly after a word
+=============================
+
+bind x y//comment
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)
+    (word))
+  (comment))
+
+=================
+CRLF line endings
+=================
+
+cl_showfps 1
+volume 0.2
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (number))
+  (command
+    (command_name)
+    (number)))
+
+===================
+No trailing newline
+===================
+
+echo hi
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)))
+
+=======================
+Plus and minus commands
+=======================
+
++jump
+-attack
++lookatweapon
+
+---
+
+(source_file
+  (command
+    (command_name))
+  (command
+    (command_name))
+  (command
+    (command_name)))
+
+================
+Mixed-case names
+================
+
+BindToggle p sv_cheats
+r_AirboatViewDampenDamp 1
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)
+    (word))
+  (command
+    (command_name)
+    (number)))
+
+===========================
+Words with digits and signs
+===========================
+
+bind mouse1 +attack2
+bot_quota_mode competitive
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)
+    (word))
+  (command
+    (command_name)
+    (word)))

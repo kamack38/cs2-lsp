@@ -1,0 +1,19 @@
+[
+  {"name": "+attack", "kind": "command", "description": "Primary attack (fire)."},
+  {"name": "+attack2", "kind": "command", "description": "Secondary attack (scope, knife stab, alternate fire mode)."},
+  {"name": "+jump", "kind": "command", "description": "Jump."},
+  {"name": "+duck", "kind": "command", "description": "Crouch."},
+  {"name": "+forward", "kind": "command", "description": "Move forward."},
+  {"name": "+back", "kind": "command", "description": "Move backward."},
+  {"name": "+moveleft", "kind": "command", "description": "Strafe left."},
+  {"name": "+moveright", "kind": "command", "description": "Strafe right."},
+  {"name": "+use", "kind": "command", "description": "Use / interact (defuse, pick up, open doors)."},
+  {"name": "+reload", "kind": "command", "description": "Reload the current weapon."},
+  {"name": "+sprint", "kind": "command", "description": "Walk (move silently) while held. CS2 name of CS:GO's +speed."},
+  {"name": "+showscores", "kind": "command", "description": "Show the scoreboard while held."},
+  {"name": "+voicerecord", "kind": "command", "description": "Voice chat while held."},
+  {"name": "buy", "kind": "command", "description": "Buy an item by name, e.g. `buy ak47`."},
+  {"name": "drop", "kind": "command", "description": "Drop the current weapon."},
+  {"name": "use", "kind": "command", "description": "Switch to a weapon by name, e.g. `use weapon_knife`."},
+  {"name": "retry", "kind": "command", "description": "Reconnect to the last server."}
+]

@@ -1,0 +1,149 @@
+================
+Quoted arguments
+================
+
+bind "space" "+jump"
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (string
+      (string_content))
+    (string
+      (string_content))))
+
+=========================
+Semicolon inside a string
+=========================
+
+bind x "slot1; slot2"
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)
+    (string
+      (string_content))))
+
+==============================
+Comment marker inside a string
+==============================
+
+echo "see // not a comment"
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (string
+      (string_content))))
+
+============
+Empty string
+============
+
+name ""
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (string)))
+
+==================
+String with spaces
+==================
+
+cl_autobuy "vesthelm vest m4a1 ak47"
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (string
+      (string_content))))
+
+==========
+Alias pair
+==========
+
+alias +w_pressed "+forward; +attack"
+alias -w_pressed "-forward; -attack"
+bind w +w_pressed
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)
+    (string
+      (string_content)))
+  (command
+    (command_name)
+    (word)
+    (string
+      (string_content)))
+  (command
+    (command_name)
+    (word)
+    (word)))
+
+=========
+Slash key
+=========
+
+bind / "say hi"
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)
+    (string
+      (string_content))))
+
+==================
+Semicolon key name
+==================
+
+bind semicolon "say hi"
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (word)
+    (string
+      (string_content))))
+=====================================
+Quotes do not nest in a script argument
+=====================================
+
+alias "quk" "echo "a b"; echo "c d""
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (string
+      (string_content))
+    (string
+      (string_content))
+    (word)
+    (word)
+    (string
+      (string_content))
+    (word)
+    (word)
+    (string)))
