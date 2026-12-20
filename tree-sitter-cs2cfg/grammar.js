@@ -30,7 +30,8 @@ export default grammar({
       repeat(field('argument', $._argument)),
     ),
 
-    command_name: _ => BARE,
+    // Source also accepts a quoted name: "sensitivity" "1.5".
+    command_name: _ => token(choice(BARE, /"[^"\s;]+"/)),
 
     _argument: $ => choice($.string, $.number, $.word),
 

@@ -44,3 +44,6 @@ build.zig.zon linguist-generated
 # Java bindings
 pom.xml linguist-generated
 bindings/java/** linguist-generated
+
+# Keep the CRLF lines of the "CRLF line endings" corpus test byte-for-byte.
+test/corpus/statements.txt -text

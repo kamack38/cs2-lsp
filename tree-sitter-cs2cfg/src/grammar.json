@@ -81,8 +81,20 @@
       ]
     },
     "command_name": {
-      "type": "PATTERN",
-      "value": "([^\\s;\"/]|\\/[^\\s;\"/])+|\\/"
+      "type": "TOKEN",
+      "content": {
+        "type": "CHOICE",
+        "members": [
+          {
+            "type": "PATTERN",
+            "value": "([^\\s;\"/]|\\/[^\\s;\"/])+|\\/"
+          },
+          {
+            "type": "PATTERN",
+            "value": "\"[^\"\\s;]+\""
+          }
+        ]
+      }
     },
     "_argument": {
       "type": "CHOICE",

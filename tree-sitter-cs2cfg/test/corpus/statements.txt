@@ -179,3 +179,24 @@ bot_quota_mode competitive
   (command
     (command_name)
     (word)))
+
+==================
+Quoted command name
+==================
+
+"sensitivity" "1.5"
+"bind" "y" "messagemode"
+
+---
+
+(source_file
+  (command
+    (command_name)
+    (string
+      (string_content)))
+  (command
+    (command_name)
+    (string
+      (string_content))
+    (string
+      (string_content))))

@@ -1936,6 +1936,8 @@
 {"name":"mesh_calculate_curvature_smooth_pass_count","kind":"cvar","value":"3","flags":["sv","cl","rep","cheat"],"source":"cvarlist-build-10955"},
 {"name":"mesh_calculate_curvature_smooth_weight","kind":"cvar","value":"1","flags":["sv","cl","rep","cheat"],"source":"cvarlist-build-10955"},
 {"name":"mesh_trace_data_memory_report","kind":"command","description":"Logs information about memory consumption by TraceDataForDraw_t/ToolsTraceData","source":"cvarlist-build-10955"},
+{"name":"messagemode","kind":"command","description":"Open the chat box to message all players.","source":"manual"},
+{"name":"messagemode2","kind":"command","description":"Open the chat box to message your team only.","source":"manual"},
 {"name":"mic_listen_while_nonfocused","kind":"cvar","type":"bool","value":"false","flags":["cl"],"description":"Enables the ability for the mic to remain open if the window loses focus such as when a caster tabs out to adjust settings","source":"cvarlist-build-10955"},
 {"name":"minimap_create","kind":"command","flags":["cl","cheat"],"description":"Does a bunch of work to create a minimap","source":"cvarlist-build-10955"},
 {"name":"mm_csgo_community_search_players_min","kind":"cvar","flags":["a","release"],"description":"When performing CSGO community matchmaking look for servers with at least so many human players","source":"cvarlist-build-10955"},

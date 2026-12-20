@@ -34,9 +34,14 @@ fn unquote<'a>(n: Node, src: &'a str) -> &'a str {
     }
 }
 
+/// A command name without the quotes of `"sensitivity" 2`.
+fn name_text<'a>(n: Node, src: &'a str) -> &'a str {
+    text(n, src).trim_matches('"')
+}
+
 fn name_of(cmd: Node, src: &str) -> String {
     cmd.child_by_field_name("name")
-        .map_or(String::new(), |n| text(n, src).to_lowercase())
+        .map_or(String::new(), |n| name_text(n, src).to_lowercase())
 }
 
 fn args(cmd: Node) -> Vec<Node> {
@@ -68,10 +73,9 @@ fn commands(tree: &Tree) -> impl Iterator<Item = Node<'_>> {
 }
 
 /// `alias NAME BODY` definitions: lowercase name -> body.
-// shortcut: top-level aliases of this file only; cross-file aliases come with the workspace index (PLAN.md M5).
-pub fn aliases(src: &str) -> HashMap<String, String> {
-    let tree = parse(src);
-    commands(&tree)
+// shortcut: top-level aliases of this file only; index other cfg files when cross-file aliases are needed.
+pub fn aliases(src: &str, tree: &Tree) -> HashMap<String, String> {
+    commands(tree)
         .filter(|c| name_of(*c, src) == "alias")
         .filter_map(|c| {
             let body = script_range(c, src).map_or(String::new(), |r| {
@@ -84,18 +88,19 @@ pub fn aliases(src: &str) -> HashMap<String, String> {
 
 pub fn diagnostics(src: &str, idx: &LineIndex) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    check(src, 0, &aliases(src), idx, &mut out);
+    let tree = parse(src);
+    check(src, &tree, 0, &aliases(src, &tree), idx, &mut out);
     out
 }
 
 fn check(
     src: &str,
+    tree: &Tree,
     base: usize,
     aliases: &HashMap<String, String>,
     idx: &LineIndex,
     out: &mut Vec<Diagnostic>,
 ) {
-    let tree = parse(src);
     let mut push =
         |n: Node, severity, code: &str, message: String, tags: Option<Vec<DiagnosticTag>>| {
             out.push(Diagnostic {
@@ -133,11 +138,11 @@ fn check(
     }
 
     let mut scripts = Vec::new();
-    for cmd in commands(&tree) {
+    for cmd in commands(tree) {
         let Some(name_node) = cmd.child_by_field_name("name") else {
             continue;
         };
-        let name = text(name_node, src);
+        let name = name_text(name_node, src);
         let lower = name.to_lowercase();
         let a = args(cmd);
         match db().command(name) {
@@ -228,7 +233,8 @@ fn check(
         scripts.extend(script_range(cmd, src));
     }
     for r in scripts {
-        check(&script_text(src, r.clone()), base + r.start, aliases, idx, out);
+        let script = script_text(src, r.clone());
+        check(&script, &parse(&script), base + r.start, aliases, idx, out);
     }
 }
 
@@ -325,7 +331,7 @@ pub fn command_markdown(c: &Command) -> String {
         md.push_str(&format!("\nFlags: {}\n", flags.join(", ")));
     }
     let source = if c.source == "manual" {
-        "added by hand (missing from the wiki dump)"
+        "added by hand (not printed by `cvarlist`)"
     } else {
         c.source.as_str()
     };
@@ -351,7 +357,7 @@ pub fn hover(src: &str, idx: &LineIndex, byte: usize) -> Option<Hover> {
             Some(c) => command_markdown(c),
             None => format!(
                 "**{name}** · alias\n\n```cs2cfg\n{}\n```",
-                aliases(src).get(&name)?
+                aliases(src, &parse(src)).get(&name)?
             ),
         }
     } else if args(cmd).first() == Some(&node) {
@@ -382,7 +388,7 @@ pub fn hover(src: &str, idx: &LineIndex, byte: usize) -> Option<Hover> {
 
 pub fn completion(src: &str, idx: &LineIndex, byte: usize) -> Vec<CompletionItem> {
     let line_start = src[..byte].rfind('\n').map_or(0, |i| i + 1);
-    complete_in(src, line_start, byte, &aliases(src), idx)
+    complete_in(src, line_start, byte, &aliases(src, &parse(src)), idx)
 }
 
 /// Completes the statement that runs from `from` to the cursor. Text-based, so it works on half-typed lines.
@@ -580,7 +586,8 @@ pub fn legend() -> SemanticTokensLegend {
 /// is outdated. Unknown names get no token, so they keep their tree-sitter colour (and their diagnostic).
 pub fn semantic_tokens(src: &str, idx: &LineIndex) -> Vec<SemanticToken> {
     let mut raw = Vec::new();
-    collect_tokens(src, 0, &aliases(src), &mut raw);
+    let tree = parse(src);
+    collect_tokens(src, &tree, 0, &aliases(src, &tree), &mut raw);
     raw.sort_by_key(|t| t.0);
     let mut prev = Position::new(0, 0);
     raw.into_iter()
@@ -602,11 +609,10 @@ pub fn semantic_tokens(src: &str, idx: &LineIndex) -> Vec<SemanticToken> {
 }
 
 /// (start byte, end byte, type, modifiers) for every command name, including those inside bind/alias scripts.
-fn collect_tokens(src: &str, base: usize, aliases: &HashMap<String, String>, out: &mut Vec<(usize, usize, u32, u32)>) {
-    let tree = parse(src);
-    for cmd in commands(&tree) {
+fn collect_tokens(src: &str, tree: &Tree, base: usize, aliases: &HashMap<String, String>, out: &mut Vec<(usize, usize, u32, u32)>) {
+    for cmd in commands(tree) {
         let Some(n) = cmd.child_by_field_name("name") else { continue };
-        let name = text(n, src);
+        let name = name_text(n, src);
         let token = match db().command(name) {
             // Tree-sitter already colours commands (and keywords like `alias`, which a token would override).
             Some(c) if c.kind == Kind::Command && !c.is_outdated() => None,
@@ -621,7 +627,8 @@ fn collect_tokens(src: &str, base: usize, aliases: &HashMap<String, String>, out
             out.push((base + n.start_byte(), base + n.end_byte(), ty, mods));
         }
         if let Some(r) = script_range(cmd, src) {
-            collect_tokens(&script_text(src, r.clone()), base + r.start, aliases, out);
+            let script = script_text(src, r.clone());
+            collect_tokens(&script, &parse(&script), base + r.start, aliases, out);
         }
     }
 }
@@ -666,6 +673,7 @@ mod tests {
         assert!(d.contains(&("unknown-key".into(), "f13".into())));
         assert!(diags("give weapon_ak74\n").contains(&("unknown-item".into(), "weapon_ak74".into())));
         assert!(diags("give weapon_ak47\n").is_empty());
+        assert!(diags("\"sensitivity\" \"1.5\"\n").is_empty(), "quoted names are valid");
         assert!(
             d.contains(&("unknown-command".into(), "+nope".into())),
             "commands inside bind strings are checked: {d:?}"
@@ -695,7 +703,7 @@ mod tests {
         // Quotes don't nest: the game joins all arguments, so this runs `echo …; echo …`.
         let src = "alias \"quk\" \"echo \"sdfasdf asdfsdfas\"; echo \"dafasdf asdfasd\"\"\n";
         assert_eq!(diags(src), vec![]);
-        assert_eq!(aliases(src)["quk"], "echo sdfasdf asdfsdfas ; echo dafasdf asdfasd");
+        assert_eq!(aliases(src, &parse(src))["quk"], "echo sdfasdf asdfsdfas ; echo dafasdf asdfasd");
         let d = diags("alias quk \"echo \"a b\"; nope \"c\"\"\nbind x +nope2\n");
         assert_eq!(d, vec![("unknown-command".into(), "nope".into()), ("unknown-command".into(), "+nope2".into())]);
         let idx = LineIndex::new(src, true);

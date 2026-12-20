@@ -15,5 +15,7 @@
   {"name": "buy", "kind": "command", "description": "Buy an item by name, e.g. `buy ak47`."},
   {"name": "drop", "kind": "command", "description": "Drop the current weapon."},
   {"name": "use", "kind": "command", "description": "Switch to a weapon by name, e.g. `use weapon_knife`."},
-  {"name": "retry", "kind": "command", "description": "Reconnect to the last server."}
+  {"name": "retry", "kind": "command", "description": "Reconnect to the last server."},
+  {"name": "messagemode", "kind": "command", "description": "Open the chat box to message all players."},
+  {"name": "messagemode2", "kind": "command", "description": "Open the chat box to message your team only."}
 ]
