@@ -24,7 +24,8 @@ tree-sitter-cs2cfg/        # standalone grammar package
   queries/{highlights,injections,locals}.scm
   test/corpus/*.txt, test/highlight/*.cfg
 cs2-lsp/
-  src/main.rs              # tower-lsp-server wiring, --cheat-protected flag
+  src/main.rs              # tower-lsp-server wiring, --cheat-protected and --align flags
+  src/format.rs            # whole-document formatting, optional column alignment
   src/db.rs                # embedded JSON database (include_str! + OnceLock)
   src/analysis.rs          # diagnostics, hover, completion, semantic tokens
   src/pos.rs               # byte <-> UTF-16 positions
@@ -87,6 +88,7 @@ The cvar list is not in the queries (thousands of names, changes every patch); t
 | `publishDiagnostics` | See §6. |
 | `completion` + `resolve` | Command names (outdated ones tagged deprecated and sorted last), bool/enum values, key names after bind-type commands, items after `give`, and commands inside bind/alias scripts. Docs arrive in `resolve`. |
 | `hover` | Commands (description, value, type, enum, flags, removal and replacement), aliases (their body), keys, `give` items, enum values. |
+| `formatting` | Whitespace only: one space between cells, `a; b` groups kept, empty statements dropped, blank-line runs collapsed, comments and CRLF kept, files with syntax errors left alone. `--align` lines up runs of single-command lines into columns, padded with spaces or tabs per the client's `FormattingOptions`. Tokens written with no space between them (`"echo "a`) stay together. |
 | `semanticTokens/full` | Cvars as `property`, aliases as `macro`, removed/obsolete names with `deprecated`. Plain commands and unknown names get no token, so tree-sitter's `@keyword` on `alias`, `bind`, … survives. |
 
 ## 6. Diagnostics

@@ -1,5 +1,6 @@
 mod analysis;
 mod db;
+mod format;
 mod pos;
 
 use pos::LineIndex;
@@ -13,15 +14,17 @@ use tower_lsp_server::{Client, LanguageServer, LspService, Server};
 struct Backend {
     client: Client,
     /// Open documents by URI. Full sync: cfg files are small, so every change re-sends and re-parses the file.
-    docs: Mutex<HashMap<String, String>>,
+    docs: Mutex<HashMap<Uri, String>>,
     utf8: AtomicBool,
     /// `--cheat-protected`: report commands that need `sv_cheats 1`. Off by default; practice cfgs use them on purpose.
     cheat_protected: bool,
+    /// `--align`: formatting lines up arguments and comments of consecutive commands into columns.
+    align: bool,
 }
 
 impl Backend {
     fn text(&self, uri: &Uri) -> Option<String> {
-        self.docs.lock().unwrap().get(uri.as_str()).cloned()
+        self.docs.lock().unwrap().get(uri).cloned()
     }
 
     async fn update(&self, uri: Uri, text: String, version: i32) {
@@ -31,10 +34,7 @@ impl Backend {
                 d.code != Some(NumberOrString::String(analysis::CHEAT_PROTECTED.into()))
             });
         }
-        self.docs
-            .lock()
-            .unwrap()
-            .insert(uri.as_str().to_owned(), text);
+        self.docs.lock().unwrap().insert(uri.clone(), text);
         self.client
             .publish_diagnostics(uri, diags, Some(version))
             .await;
@@ -68,6 +68,7 @@ impl LanguageServer for Backend {
                     TextDocumentSyncKind::FULL,
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                document_formatting_provider: Some(OneOf::Left(true)),
                 semantic_tokens_provider: Some(
                     SemanticTokensOptions {
                         legend: analysis::legend(),
@@ -109,10 +110,7 @@ impl LanguageServer for Backend {
     }
 
     async fn did_close(&self, p: DidCloseTextDocumentParams) {
-        self.docs
-            .lock()
-            .unwrap()
-            .remove(p.text_document.uri.as_str());
+        self.docs.lock().unwrap().remove(&p.text_document.uri);
         self.client
             .publish_diagnostics(p.text_document.uri, Vec::new(), None)
             .await;
@@ -157,6 +155,29 @@ impl LanguageServer for Backend {
         ))
     }
 
+    async fn formatting(&self, p: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        let Some(text) = self.text(&p.text_document.uri) else {
+            return Ok(None);
+        };
+        let indent = if p.options.insert_spaces {
+            format::Indent::Spaces
+        } else {
+            format::Indent::Tabs(p.options.tab_size.max(1) as usize)
+        };
+        let Some(formatted) = format::format(&text, self.align.then_some(indent)) else {
+            return Ok(None); // syntax errors: the `syntax` diagnostic says why
+        };
+        if formatted == text {
+            return Ok(Some(Vec::new()));
+        }
+        // shortcut: one whole-document edit; send minimal edits if clients jump the cursor.
+        let idx = self.index(&text);
+        Ok(Some(vec![TextEdit {
+            range: idx.range(0..text.len()),
+            new_text: formatted,
+        }]))
+    }
+
     async fn completion_resolve(&self, item: CompletionItem) -> Result<CompletionItem> {
         Ok(analysis::resolve(item))
     }
@@ -165,11 +186,13 @@ impl LanguageServer for Backend {
 #[tokio::main]
 async fn main() {
     let cheat_protected = std::env::args().any(|a| a == "--cheat-protected");
+    let align = std::env::args().any(|a| a == "--align");
     let (service, socket) = LspService::new(|client| Backend {
         client,
         docs: Mutex::default(),
         utf8: AtomicBool::new(false),
         cheat_protected,
+        align,
     });
     Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
         .serve(service)

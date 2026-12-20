@@ -2,6 +2,7 @@
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::sync::OnceLock;
 
 #[derive(Deserialize, Debug)]
@@ -48,6 +49,26 @@ pub enum Type {
     Bool,
     Float,
     Vector,
+}
+
+/// The lowercase names used in the JSON and shown in hover and completion.
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cvar => "cvar",
+            Self::Command => "command",
+        })
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::Bool => "bool",
+            Self::Float => "float",
+            Self::Vector => "vector",
+        })
+    }
 }
 
 impl Command {

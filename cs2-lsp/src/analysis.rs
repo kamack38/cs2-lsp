@@ -4,6 +4,7 @@ use crate::db::{Command, Kind, Type, db};
 use crate::pos::LineIndex;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::ops::Range;
 use tower_lsp_server::ls_types::*;
 use tree_sitter::{Node, Parser, Tree};
 
@@ -55,7 +56,7 @@ fn args(cmd: Node) -> Vec<Node> {
 
 /// Bytes of a bind/alias script: every argument after the first. The game joins them with spaces and
 /// quotes don't nest, so `alias x "echo "a b"; echo c"` runs `echo a b ; echo c`.
-fn script_range(cmd: Node, src: &str) -> Option<std::ops::Range<usize>> {
+fn script_range(cmd: Node, src: &str) -> Option<Range<usize>> {
     if !SCRIPT_CMDS.contains(&name_of(cmd, src).as_str()) {
         return None;
     }
@@ -64,7 +65,7 @@ fn script_range(cmd: Node, src: &str) -> Option<std::ops::Range<usize>> {
 }
 
 /// The script as the game runs it. Quotes become spaces, so byte offsets stay valid.
-fn script_text(src: &str, r: std::ops::Range<usize>) -> String {
+fn script_text(src: &str, r: Range<usize>) -> String {
     src[r].replace('"', " ")
 }
 
@@ -296,13 +297,8 @@ const FLAG_INFO: &[(&str, &str)] = &[
 ];
 
 pub fn command_markdown(c: &Command) -> String {
-    let kind = match c.kind {
-        Kind::Cvar => "cvar",
-        Kind::Command => "command",
-    };
-    let ty =
-        c.ty.map_or(String::new(), |t| format!(" · {t:?}").to_lowercase());
-    let mut md = format!("**{}** · {kind}{ty}\n", c.name);
+    let ty = c.ty.map_or(String::new(), |t| format!(" · {t}"));
+    let mut md = format!("**{}** · {}{ty}\n", c.name, c.kind);
     // `write!` into a String can't fail, so its `fmt::Result` is ignored below.
     if c.is_obsolete() {
         md.push_str("\n**Obsolete.**\n");
@@ -523,7 +519,7 @@ fn command_items(
             detail: c.value.as_ref().map(|v| {
                 format!(
                     "{} = {v}",
-                    c.ty.map_or("cvar".into(), |t| format!("{t:?}").to_lowercase())
+                    c.ty.map_or_else(|| c.kind.to_string(), |t| t.to_string())
                 )
             }),
             tags: c.is_outdated().then(|| vec![CompletionItemTag::DEPRECATED]),
@@ -607,17 +603,24 @@ pub fn legend() -> SemanticTokensLegend {
     }
 }
 
+/// A semantic token before LSP's relative encoding.
+struct RawToken {
+    bytes: Range<usize>,
+    token_type: u32,
+    modifiers: u32,
+}
+
 /// Only what tree-sitter can't know: whether a name is a cvar or an alias, and whether a command or cvar
 /// is outdated. Unknown names get no token, so they keep their tree-sitter colour (and their diagnostic).
 pub fn semantic_tokens(src: &str, idx: &LineIndex) -> Vec<SemanticToken> {
     let mut raw = Vec::new();
     let tree = parse(src);
     collect_tokens(src, &tree, 0, &aliases(src, &tree), &mut raw);
-    raw.sort_by_key(|t| t.0);
+    raw.sort_by_key(|t| t.bytes.start);
     let mut prev = Position::new(0, 0);
     raw.into_iter()
-        .map(|(start, end, token_type, token_modifiers_bitset)| {
-            let p = idx.position(start);
+        .map(|t| {
+            let p = idx.position(t.bytes.start);
             let delta_line = p.line - prev.line;
             let delta_start = if delta_line == 0 {
                 p.character - prev.character
@@ -629,21 +632,21 @@ pub fn semantic_tokens(src: &str, idx: &LineIndex) -> Vec<SemanticToken> {
                 delta_line,
                 delta_start,
                 // Names never span lines.
-                length: idx.position(end).character - p.character,
-                token_type,
-                token_modifiers_bitset,
+                length: idx.position(t.bytes.end).character - p.character,
+                token_type: t.token_type,
+                token_modifiers_bitset: t.modifiers,
             }
         })
         .collect()
 }
 
-/// (start byte, end byte, type, modifiers) for every command name, including those inside bind/alias scripts.
+/// A token for every command name that needs one, including those inside bind/alias scripts.
 fn collect_tokens(
     src: &str,
     tree: &Tree,
     base: usize,
     aliases: &HashMap<String, String>,
-    out: &mut Vec<(usize, usize, u32, u32)>,
+    out: &mut Vec<RawToken>,
 ) {
     for cmd in commands(tree) {
         let Some(n) = cmd.child_by_field_name("name") else {
@@ -664,8 +667,12 @@ fn collect_tokens(
             None if aliases.contains_key(&name.to_lowercase()) => Some((TOKEN_ALIAS, 0)),
             None => None,
         };
-        if let Some((ty, mods)) = token {
-            out.push((base + n.start_byte(), base + n.end_byte(), ty, mods));
+        if let Some((token_type, modifiers)) = token {
+            out.push(RawToken {
+                bytes: base + n.start_byte()..base + n.end_byte(),
+                token_type,
+                modifiers,
+            });
         }
         if let Some(r) = script_range(cmd, src) {
             let script = script_text(src, r.clone());
