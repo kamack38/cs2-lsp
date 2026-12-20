@@ -3,11 +3,14 @@
 use crate::db::{Command, Kind, Type, db};
 use crate::pos::LineIndex;
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use tower_lsp_server::ls_types::*;
 use tree_sitter::{Node, Parser, Tree};
 
 const BIND_KEY_CMDS: &[&str] = &["bind", "unbind", "bind_mac", "unbind_mac", "bindtoggle"];
 const GIVE_CMDS: &[&str] = &["give", "give_oriented"];
+/// Diagnostic code of commands that need `sv_cheats 1`; `main.rs` hides them unless `--cheat-protected` is set.
+pub const CHEAT_PROTECTED: &str = "cheat-protected";
 /// Commands whose second argument is itself cfg source.
 const SCRIPT_CMDS: &[&str] = &["bind", "bind_mac", "alias"];
 
@@ -79,7 +82,10 @@ pub fn aliases(src: &str, tree: &Tree) -> HashMap<String, String> {
         .filter(|c| name_of(*c, src) == "alias")
         .filter_map(|c| {
             let body = script_range(c, src).map_or(String::new(), |r| {
-                script_text(src, r).split_whitespace().collect::<Vec<_>>().join(" ")
+                script_text(src, r)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
             });
             Some((unquote(*args(c).first()?, src).to_lowercase(), body))
         })
@@ -114,27 +120,8 @@ fn check(
             })
         };
 
-    let mut stack = vec![tree.root_node()];
-    while let Some(n) = stack.pop() {
-        if n.is_missing() {
-            push(
-                n,
-                DiagnosticSeverity::ERROR,
-                "syntax",
-                format!("missing `{}`", n.kind()),
-                None,
-            );
-        } else if n.is_error() {
-            push(
-                n,
-                DiagnosticSeverity::ERROR,
-                "syntax",
-                "syntax error".into(),
-                None,
-            );
-        } else if n.has_error() {
-            stack.extend((0..n.child_count()).filter_map(|i| n.child(i as u32)));
-        }
+    for (n, msg) in syntax_errors(tree) {
+        push(n, DiagnosticSeverity::ERROR, "syntax", msg, None);
     }
 
     let mut scripts = Vec::new();
@@ -188,7 +175,7 @@ fn check(
                     push(
                         name_node,
                         DiagnosticSeverity::INFORMATION,
-                        "cheat-protected",
+                        CHEAT_PROTECTED,
                         msg,
                         None,
                     );
@@ -227,8 +214,17 @@ fn check(
             && let Some(item) = a.first()
             && db().item(unquote(*item, src)).is_none()
         {
-            let msg = format!("`{}` is not a known weapon or item entity", unquote(*item, src));
-            push(*item, DiagnosticSeverity::INFORMATION, "unknown-item", msg, None);
+            let msg = format!(
+                "`{}` is not a known weapon or item entity",
+                unquote(*item, src)
+            );
+            push(
+                *item,
+                DiagnosticSeverity::INFORMATION,
+                "unknown-item",
+                msg,
+                None,
+            );
         }
         scripts.extend(script_range(cmd, src));
     }
@@ -236,6 +232,23 @@ fn check(
         let script = script_text(src, r.clone());
         check(&script, &parse(&script), base + r.start, aliases, idx, out);
     }
+}
+
+/// `ERROR` and `MISSING` nodes, with their messages. Only subtrees that contain an error are walked.
+fn syntax_errors(tree: &Tree) -> Vec<(Node<'_>, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(n) = stack.pop() {
+        if n.is_missing() {
+            out.push((n, format!("missing `{}`", n.kind())));
+        } else if n.is_error() {
+            out.push((n, "syntax error".into()));
+        } else if n.has_error() {
+            let mut cursor = n.walk();
+            stack.extend(n.children(&mut cursor));
+        }
+    }
+    out
 }
 
 fn value_problem(c: &Command, v: &str) -> Option<String> {
@@ -287,36 +300,37 @@ pub fn command_markdown(c: &Command) -> String {
         Kind::Cvar => "cvar",
         Kind::Command => "command",
     };
-    let ty = c.ty.map_or(String::new(), |t| {
-        format!(" · {}", format!("{t:?}").to_lowercase())
-    });
+    let ty =
+        c.ty.map_or(String::new(), |t| format!(" · {t:?}").to_lowercase());
     let mut md = format!("**{}** · {kind}{ty}\n", c.name);
+    // `write!` into a String can't fail, so its `fmt::Result` is ignored below.
     if c.is_obsolete() {
         md.push_str("\n**Obsolete.**\n");
     }
     if c.is_removed() {
-        md.push_str(&format!(
-            "\n**Removed from CS2** (missing from the current cvarlist).{}\n",
+        let _ = writeln!(
+            md,
+            "\n**Removed from CS2** (missing from the current cvarlist).{}",
             c.use_instead()
-        ));
+        );
     }
     if !c.description.is_empty() {
-        md.push_str(&format!("\n{}\n", c.description));
+        let _ = writeln!(md, "\n{}", c.description);
     }
     if let Some(v) = &c.value {
-        md.push_str(&format!(
-            "\nValue in dump: `{v}` (may be the dumper's setting, not the default)\n"
-        ));
+        let _ = writeln!(
+            md,
+            "\nValue in dump: `{v}` (may be the dumper's setting, not the default)"
+        );
     }
     if !c.enumeration.is_empty() {
         md.push('\n');
         for (v, label) in &c.enumeration {
-            let line = format!("`{v}` {label}");
-            md.push_str(&if c.disabled.contains(v) {
-                format!("- ~~{line}~~\n")
+            let _ = if c.disabled.contains(v) {
+                writeln!(md, "- ~~`{v}` {label}~~")
             } else {
-                format!("- {line}\n")
-            });
+                writeln!(md, "- `{v}` {label}")
+            };
         }
     }
     if !c.flags.is_empty() {
@@ -328,14 +342,14 @@ pub fn command_markdown(c: &Command) -> String {
                 None => format!("`{f}`"),
             })
             .collect();
-        md.push_str(&format!("\nFlags: {}\n", flags.join(", ")));
+        let _ = writeln!(md, "\nFlags: {}", flags.join(", "));
     }
     let source = if c.source == "manual" {
         "added by hand (not printed by `cvarlist`)"
     } else {
         c.source.as_str()
     };
-    md.push_str(&format!("\n_Source: {source}_"));
+    let _ = write!(md, "\n_Source: {source}_");
     md
 }
 
@@ -401,7 +415,7 @@ fn complete_in(
 ) -> Vec<CompletionItem> {
     let b = src.as_bytes();
     let mut tokens: Vec<(usize, &str)> = Vec::new();
-    let mut open_quote = None;
+    let mut open_quote = false;
     let mut i = from;
     while i < byte {
         match b[i] {
@@ -419,7 +433,7 @@ fn complete_in(
                         i = start + len + 1;
                     }
                     None => {
-                        open_quote = Some(start);
+                        open_quote = true;
                         tokens.push((start, &src[start..byte]));
                         i = byte;
                     }
@@ -427,29 +441,36 @@ fn complete_in(
             }
             _ => {
                 let start = i;
-                while i < byte && !b" \t\r;\"".contains(&b[i]) {
+                // A word ends at whitespace, `;`, `"` or `//` (where a comment starts), as in the grammar.
+                while i < byte && !b" \t\r;\"".contains(&b[i]) && !b[i..].starts_with(b"//") {
                     i += 1;
                 }
                 tokens.push((start, &src[start..i]));
             }
         }
     }
-    let in_token = open_quote.is_some() || tokens.last().is_some_and(|(s, t)| s + t.len() == byte);
+    let in_token = open_quote || tokens.last().is_some_and(|(s, t)| s + t.len() == byte);
     let (index, partial_start) = match tokens.last() {
         Some(&(s, _)) if in_token => (tokens.len() - 1, s),
         _ => (tokens.len(), byte),
     };
     let cmd = tokens.first().map(|(_, t)| t.to_lowercase());
     let cmd = cmd.as_deref();
-    if let Some(q) = open_quote
-        && index == 2
-        && SCRIPT_CMDS.contains(&cmd.unwrap_or_default())
-    {
-        return complete_in(src, q, byte, aliases, idx);
+    // Past the first argument of bind/alias: the rest is a script. Complete it the way the game runs it,
+    // with every argument joined and quotes gone, so `alias x "echo "a b"; e|` completes `e`.
+    if index >= 2 && SCRIPT_CMDS.contains(&cmd.unwrap_or_default()) {
+        let start = tokens.get(2).map_or(byte, |&(s, _)| s);
+        let script = format!(
+            "{}{}{}",
+            &src[..start],
+            src[start..byte].replace('"', " "),
+            &src[byte..]
+        );
+        return complete_in(&script, start, byte, aliases, idx);
     }
 
     let items = match (index, cmd) {
-        (0, _) | (2, Some("bind" | "bind_mac" | "alias")) => command_items(aliases, |_| true),
+        (0, _) => command_items(aliases, |_| true),
         (1, Some(c)) if BIND_KEY_CMDS.contains(&c) => name_items(&db().keys),
         (1, Some(c)) if GIVE_CMDS.contains(&c) => name_items(&db().items),
         (1, Some("toggle" | "incrementvar")) => {
@@ -577,7 +598,11 @@ pub fn legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
         // Cvars are `property`, not `variable`: themes draw @variable as plain text, which would override
         // tree-sitter's colour with no colour at all.
-        token_types: vec![SemanticTokenType::FUNCTION, SemanticTokenType::PROPERTY, SemanticTokenType::MACRO],
+        token_types: vec![
+            SemanticTokenType::FUNCTION,
+            SemanticTokenType::PROPERTY,
+            SemanticTokenType::MACRO,
+        ],
         token_modifiers: vec![SemanticTokenModifier::DEPRECATED],
     }
 }
@@ -594,7 +619,11 @@ pub fn semantic_tokens(src: &str, idx: &LineIndex) -> Vec<SemanticToken> {
         .map(|(start, end, token_type, token_modifiers_bitset)| {
             let p = idx.position(start);
             let delta_line = p.line - prev.line;
-            let delta_start = if delta_line == 0 { p.character - prev.character } else { p.character };
+            let delta_start = if delta_line == 0 {
+                p.character - prev.character
+            } else {
+                p.character
+            };
             prev = p;
             SemanticToken {
                 delta_line,
@@ -609,15 +638,27 @@ pub fn semantic_tokens(src: &str, idx: &LineIndex) -> Vec<SemanticToken> {
 }
 
 /// (start byte, end byte, type, modifiers) for every command name, including those inside bind/alias scripts.
-fn collect_tokens(src: &str, tree: &Tree, base: usize, aliases: &HashMap<String, String>, out: &mut Vec<(usize, usize, u32, u32)>) {
+fn collect_tokens(
+    src: &str,
+    tree: &Tree,
+    base: usize,
+    aliases: &HashMap<String, String>,
+    out: &mut Vec<(usize, usize, u32, u32)>,
+) {
     for cmd in commands(tree) {
-        let Some(n) = cmd.child_by_field_name("name") else { continue };
+        let Some(n) = cmd.child_by_field_name("name") else {
+            continue;
+        };
         let name = name_text(n, src);
         let token = match db().command(name) {
             // Tree-sitter already colours commands (and keywords like `alias`, which a token would override).
             Some(c) if c.kind == Kind::Command && !c.is_outdated() => None,
             Some(c) => Some((
-                if c.kind == Kind::Cvar { TOKEN_CVAR } else { TOKEN_COMMAND },
+                if c.kind == Kind::Cvar {
+                    TOKEN_CVAR
+                } else {
+                    TOKEN_COMMAND
+                },
                 if c.is_outdated() { MOD_DEPRECATED } else { 0 },
             )),
             None if aliases.contains_key(&name.to_lowercase()) => Some((TOKEN_ALIAS, 0)),
@@ -664,21 +705,61 @@ mod tests {
         assert_eq!(d, vec![("unknown-command".into(), "my_unknown_cmd".into())]);
     }
 
+    /// Whether `src` produces a diagnostic `code` on exactly `text`.
+    fn reports(src: &str, code: &str, text: &str) -> bool {
+        diags(src).contains(&(code.into(), text.into()))
+    }
+
     #[test]
-    fn reports_problems() {
-        let d =
-            diags("volume fast\ncl_crosshairsize 5\nbind f13 \"+jump; +nope\"\nsay \"open\n");
-        assert!(d.contains(&("bad-value".into(), "fast".into())));
-        assert!(d.contains(&("removed-command".into(), "cl_crosshairsize".into())));
-        assert!(d.contains(&("unknown-key".into(), "f13".into())));
-        assert!(diags("give weapon_ak74\n").contains(&("unknown-item".into(), "weapon_ak74".into())));
-        assert!(diags("give weapon_ak47\n").is_empty());
-        assert!(diags("\"sensitivity\" \"1.5\"\n").is_empty(), "quoted names are valid");
+    fn wrong_value_type_is_a_bad_value() {
+        assert!(reports("volume fast\n", "bad-value", "fast"));
+    }
+
+    #[test]
+    fn removed_cvar_is_reported() {
+        assert!(reports(
+            "cl_crosshairsize 5\n",
+            "removed-command",
+            "cl_crosshairsize"
+        ));
+    }
+
+    #[test]
+    fn unknown_bind_key_is_reported() {
+        assert!(reports("bind f13 +jump\n", "unknown-key", "f13"));
+    }
+
+    #[test]
+    fn unknown_give_item_is_reported() {
+        assert!(reports("give weapon_ak74\n", "unknown-item", "weapon_ak74"));
+    }
+
+    #[test]
+    fn known_give_item_is_clean() {
+        assert_eq!(diags("give weapon_ak47\n"), vec![]);
+    }
+
+    #[test]
+    fn quoted_command_names_are_valid() {
+        assert_eq!(diags("\"sensitivity\" \"1.5\"\n"), vec![]);
+    }
+
+    #[test]
+    fn commands_inside_bind_strings_are_checked() {
+        assert!(reports(
+            "bind x \"+jump; +nope\"\n",
+            "unknown-command",
+            "+nope"
+        ));
+    }
+
+    #[test]
+    fn unterminated_string_is_a_syntax_error() {
         assert!(
-            d.contains(&("unknown-command".into(), "+nope".into())),
-            "commands inside bind strings are checked: {d:?}"
+            diags("say \"open\n")
+                .iter()
+                .any(|(code, _)| code == "syntax")
         );
-        assert!(d.iter().any(|(c, _)| c == "syntax"));
     }
 
     #[test]
@@ -686,14 +767,22 @@ mod tests {
         let src = "cl_crosshairsize 5\nalias go \"echo hi; cl_crosshair_gap 1\"\n  go; nope\n";
         let t: Vec<_> = semantic_tokens(src, &LineIndex::new(src, false))
             .iter()
-            .map(|t| (t.delta_line, t.delta_start, t.length, t.token_type, t.token_modifiers_bitset))
+            .map(|t| {
+                (
+                    t.delta_line,
+                    t.delta_start,
+                    t.length,
+                    t.token_type,
+                    t.token_modifiers_bitset,
+                )
+            })
             .collect();
         assert_eq!(
             t,
             [
                 (0, 0, 16, TOKEN_CVAR, MOD_DEPRECATED), // removed cvar
-                (1, 19, 16, TOKEN_CVAR, 0),             // cl_crosshair_gap inside the script; `alias`/`echo` keep tree-sitter's colour
-                (1, 2, 2, TOKEN_ALIAS, 0),              // go; `nope` is unknown and gets no token
+                (1, 19, 16, TOKEN_CVAR, 0), // cl_crosshair_gap inside the script; `alias`/`echo` keep tree-sitter's colour
+                (1, 2, 2, TOKEN_ALIAS, 0),  // go; `nope` is unknown and gets no token
             ]
         );
     }
@@ -703,12 +792,23 @@ mod tests {
         // Quotes don't nest: the game joins all arguments, so this runs `echo …; echo …`.
         let src = "alias \"quk\" \"echo \"sdfasdf asdfsdfas\"; echo \"dafasdf asdfasd\"\"\n";
         assert_eq!(diags(src), vec![]);
-        assert_eq!(aliases(src, &parse(src))["quk"], "echo sdfasdf asdfsdfas ; echo dafasdf asdfasd");
+        assert_eq!(
+            aliases(src, &parse(src))["quk"],
+            "echo sdfasdf asdfsdfas ; echo dafasdf asdfasd"
+        );
         let d = diags("alias quk \"echo \"a b\"; nope \"c\"\"\nbind x +nope2\n");
-        assert_eq!(d, vec![("unknown-command".into(), "nope".into()), ("unknown-command".into(), "+nope2".into())]);
+        assert_eq!(
+            d,
+            vec![
+                ("unknown-command".into(), "nope".into()),
+                ("unknown-command".into(), "+nope2".into())
+            ]
+        );
         let idx = LineIndex::new(src, true);
         let h = hover(src, &idx, src.rfind("echo").unwrap()).unwrap();
-        let HoverContents::Markup(m) = h.contents else { unreachable!() };
+        let HoverContents::Markup(m) = h.contents else {
+            unreachable!()
+        };
         assert!(m.value.starts_with("**echo**"));
     }
 
@@ -727,17 +827,74 @@ mod tests {
             .collect()
     }
 
+    fn offers(src: &str, label: &str) -> bool {
+        labels(src).iter().any(|l| l == label)
+    }
+
     #[test]
-    fn completion_contexts() {
-        assert!(labels("cl_crosshairs|").contains(&"cl_crosshairsize".to_string()));
-        assert!(labels("bind mou|").contains(&"mouse1".to_string()));
-        assert!(labels("give weapon_a|").contains(&"weapon_ak47".to_string()));
-        assert!(labels("bind x \"give it|").contains(&"item_kevlar".to_string()));
+    fn completes_command_names() {
+        assert!(offers("cl_crosshairs|", "cl_crosshairsize"));
+    }
+
+    #[test]
+    fn completes_bind_keys() {
+        assert!(offers("bind mou|", "mouse1"));
+    }
+
+    #[test]
+    fn completes_give_items() {
+        assert!(offers("give weapon_a|", "weapon_ak47"));
+    }
+
+    #[test]
+    fn completes_give_items_inside_a_bind() {
+        assert!(offers("bind x \"give it|", "item_kevlar"));
+    }
+
+    #[test]
+    fn completes_bool_values() {
         assert_eq!(labels("cl_crosshair_recoil |"), ["true", "false"]);
-        assert!(labels("cl_hud_color |").contains(&"11".to_string()));
-        assert!(labels("bind x \"+jump; +att|").contains(&"+attack".to_string()));
-        assert!(labels("alias go \"x\"\ng|").contains(&"go".to_string()));
-        assert!(labels("// cl_|").is_empty());
+    }
+
+    #[test]
+    fn completes_enum_values() {
+        assert!(offers("cl_hud_color |", "11"));
+    }
+
+    #[test]
+    fn completes_commands_after_a_semicolon_in_a_bind() {
+        assert!(offers("bind x \"+jump; +att|", "+attack"));
+    }
+
+    #[test]
+    fn completes_commands_as_an_unquoted_bind_script() {
+        assert!(offers("bind x |", "+attack"));
+    }
+
+    #[test]
+    fn completes_aliases() {
+        assert!(offers("alias go \"x\"\ng|", "go"));
+    }
+
+    #[test]
+    fn completes_nothing_in_a_comment() {
+        assert_eq!(labels("// cl_|"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn completes_nothing_after_a_comment_glued_to_a_word() {
+        assert_eq!(labels("volume 0.5//cl_|"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn completes_commands_in_the_second_quoted_piece_of_a_script() {
+        // Quotes don't nest: the game runs `echo a b ; +att…`.
+        assert!(offers("alias x \"echo \"a b\"; +att|", "+attack"));
+    }
+
+    #[test]
+    fn completes_nothing_for_an_argument_of_echo_in_a_script() {
+        assert_eq!(labels("alias x \"echo \"cl_|"), Vec::<String>::new());
     }
 
     #[test]

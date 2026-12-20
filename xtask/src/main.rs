@@ -12,9 +12,10 @@ use std::{env, fs, process};
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Command {
     name: String,
-    kind: String, // "cvar" | "command"
+    kind: Kind,
+    /// Absent when the dumped value doesn't prove a type.
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
-    ty: Option<String>, // "bool" | "float" | "vector"; absent when unknown
+    ty: Option<Type>,
     /// Value seen in the source. A dump shows the dumper's current value, not necessarily the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     value: Option<String>,
@@ -27,11 +28,34 @@ struct Command {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     disabled: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    status: Option<String>, // "obsolete" | "removed"
+    status: Option<Status>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replacement: Option<String>,
     #[serde(default)]
     source: String,
+}
+
+// These enums mirror `cs2-lsp/src/db.rs`, so a typo in the hand-written JSON fails here, not in the server.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Cvar,
+    Command,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Type {
+    Bool,
+    Float,
+    Vector,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Obsolete,
+    Removed,
 }
 
 #[derive(Serialize)]
@@ -77,13 +101,26 @@ fn main() {
 
     let mut commands: BTreeMap<String, Command> = BTreeMap::new();
     let Some(dump) = find_file(&resources, "cvarlist", ".txt") else {
-        panic!("no *cvarlist*.txt in {}: save a VConsole `cvarlist` log there (PLAN.md §4)", resources.display())
+        panic!(
+            "no *cvarlist*.txt in {}: save a VConsole `cvarlist` log there (PLAN.md §4)",
+            resources.display()
+        )
     };
-    let log = String::from_utf8_lossy(&fs::read(dump).unwrap()).into_owned();
-    let build = Regex::new(r"Build: (\d+)").unwrap().captures(&log).map(|c| c[1].to_string());
+    let log = String::from_utf8_lossy(
+        &fs::read(&dump).unwrap_or_else(|e| panic!("{}: {e}", dump.display())),
+    )
+    .into_owned();
+    let build = Regex::new(r"Build: (\d+)")
+        .unwrap()
+        .captures(&log)
+        .map(|c| c[1].to_string());
     let source = format!("cvarlist-build-{}", build.as_deref().unwrap_or("unknown"));
     let dump = cvarlist_commands(&log, &source);
-    assert!(dump.len() >= 4000, "only {} rows in the cvarlist dump; is it a complete VConsole `cvarlist`?", dump.len());
+    assert!(
+        dump.len() >= 4000,
+        "only {} rows in the cvarlist dump; is it a complete VConsole `cvarlist`?",
+        dump.len()
+    );
     for c in dump {
         commands.insert(c.name.to_lowercase(), c);
     }
@@ -93,10 +130,13 @@ fn main() {
     for mut c in removed {
         let key = c.name.to_lowercase();
         if commands.contains_key(&key) {
-            eprintln!("warning: cs2-lsp/data/removed.json: `{}` is back in the cvarlist; remove it from removed.json", c.name);
+            eprintln!(
+                "warning: cs2-lsp/data/removed.json: `{}` is back in the cvarlist; remove it from removed.json",
+                c.name
+            );
             continue;
         }
-        c.status = Some("removed".into());
+        c.status = Some(Status::Removed);
         commands.insert(key, c);
     }
 
@@ -122,7 +162,7 @@ fn main() {
         })
         .map(|c| Command {
             name: format!("-{}", &c.name[1..]),
-            kind: "command".into(),
+            kind: Kind::Command,
             description: format!("Release of `{}`.", c.name),
             source: c.source.clone(),
             ty: None,
@@ -130,7 +170,8 @@ fn main() {
             flags: vec![],
             enumeration: BTreeMap::new(),
             disabled: vec![],
-            status: None,
+            // A removed `+x` means its `-x` is gone too.
+            status: c.status,
             replacement: None,
         })
         .collect();
@@ -141,8 +182,12 @@ fn main() {
     let keys = bind_keys(&find_html(&resources, "bind"));
     let entity_list = find_file(&resources, "entity-list", ".md")
         .unwrap_or_else(|| panic!("no entity-list.md in {} (see README)", resources.display()));
-    let items = give_items(&fs::read_to_string(entity_list).unwrap());
-    assert!(items.len() >= 50, "only {} weapons/items in entity-list.md; did its format change?", items.len());
+    let items = give_items(&read_text(&entity_list));
+    assert!(
+        items.len() >= 50,
+        "only {} weapons/items in entity-list.md; did its format change?",
+        items.len()
+    );
     let out = root.join("cs2-lsp/data");
     write_lines(&out.join("commands.json"), commands.values());
     write_lines(&out.join("keys.json"), keys.iter());
@@ -169,11 +214,15 @@ fn find_file(dir: &Path, needle: &str, ext: &str) -> Option<PathBuf> {
 fn find_html(dir: &Path, needle: &str) -> String {
     let path = find_file(dir, needle, ".html")
         .unwrap_or_else(|| panic!("no *{needle}*.html in {}", dir.display()));
-    fs::read_to_string(path).unwrap()
+    read_text(&path)
+}
+
+fn read_text(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> T {
-    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    serde_json::from_str(&read_text(path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// Rows between `cvar list` and `N total convars/concommands`, each `[ Channel ]: name : value : flags : description`.
@@ -263,14 +312,10 @@ fn command(
         .collect();
     Command {
         name: name.into(),
-        kind: if is_cmd { "command" } else { "cvar" }.into(),
-        ty: if is_cmd {
-            None
-        } else {
-            infer_type(value).map(Into::into)
-        },
+        kind: if is_cmd { Kind::Command } else { Kind::Cvar },
+        ty: if is_cmd { None } else { infer_type(value) },
         value: (!is_cmd && !personal).then(|| value.into()),
-        status: description.contains("OBSOLETE").then(|| "obsolete".into()),
+        status: description.contains("OBSOLETE").then_some(Status::Obsolete),
         replacement: None,
         flags,
         enumeration,
@@ -282,12 +327,12 @@ fn command(
 
 /// Only what the dumped value proves. The dump prints whole-number values for float and string cvars too
 /// (`spec_freeze_time 2`, `mp_ct_default_primary 0`), so a whole number says nothing about the type.
-fn infer_type(v: &str) -> Option<&'static str> {
+fn infer_type(v: &str) -> Option<Type> {
     let num = |s: &str| s.parse::<f64>().is_ok();
     match v {
-        "true" | "false" => Some("bool"),
-        _ if v.contains('.') && num(v) => Some("float"),
-        _ if (3..=4).contains(&v.split(' ').count()) && v.split(' ').all(num) => Some("vector"),
+        "true" | "false" => Some(Type::Bool),
+        _ if v.contains('.') && num(v) => Some(Type::Float),
+        _ if (3..=4).contains(&v.split(' ').count()) && v.split(' ').all(num) => Some(Type::Vector),
         _ => None,
     }
 }
@@ -361,12 +406,22 @@ fn give_items(md: &str) -> Vec<Key> {
     let mut items: Vec<Key> = md
         .lines()
         .filter_map(|l| {
-            let cells: Vec<&str> = l.trim().trim_matches('|').split('|').map(str::trim).collect();
-            let [class, name] = cells[..] else { return None };
+            let cells: Vec<&str> = l
+                .trim()
+                .trim_matches('|')
+                .split('|')
+                .map(str::trim)
+                .collect();
+            let [class, name] = cells[..] else {
+                return None;
+            };
             let giveable = (name.starts_with("weapon_") || name.starts_with("item_"))
                 && !name.contains("base")
                 && !name.starts_with("item_generic");
-            giveable.then(|| Key { name: name.into(), description: format!("Entity class `{class}`") })
+            giveable.then(|| Key {
+                name: name.into(),
+                description: format!("Entity class `{class}`"),
+            })
         })
         .collect();
     items.sort_by(|a, b| a.name.cmp(&b.name));
@@ -376,7 +431,8 @@ fn give_items(md: &str) -> Vec<Key> {
 /// JSON array with one record per line, so regenerated data diffs cleanly.
 fn write_lines<'a, T: Serialize + 'a>(path: &Path, items: impl Iterator<Item = &'a T>) {
     let lines: Vec<String> = items.map(|i| serde_json::to_string(i).unwrap()).collect();
-    fs::write(path, format!("[\n{}\n]\n", lines.join(",\n"))).unwrap();
+    fs::write(path, format!("[\n{}\n]\n", lines.join(",\n")))
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
 
 #[cfg(test)]
@@ -432,9 +488,12 @@ mod tests {
 
     #[test]
     fn types() {
-        assert_eq!(infer_type("true"), Some("bool"));
-        assert_eq!(infer_type("0.022"), Some("float"));
-        assert_eq!(infer_type("-1.000000 -1.000000 -1.000000"), Some("vector"));
+        assert_eq!(infer_type("true"), Some(Type::Bool));
+        assert_eq!(infer_type("0.022"), Some(Type::Float));
+        assert_eq!(
+            infer_type("-1.000000 -1.000000 -1.000000"),
+            Some(Type::Vector)
+        );
         assert_eq!(infer_type("-2"), None);
         assert_eq!(infer_type("competitive"), None);
     }

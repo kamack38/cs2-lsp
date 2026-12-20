@@ -10,3 +10,6 @@ serde.workspace = true
 serde_json.workspace = true
 scraper = "0.24"
 regex = "1"
+
+[lints]
+workspace = true

@@ -27,7 +27,9 @@ impl Backend {
     async fn update(&self, uri: Uri, text: String, version: i32) {
         let mut diags = analysis::diagnostics(&text, &self.index(&text));
         if !self.cheat_protected {
-            diags.retain(|d| d.code != Some(NumberOrString::String("cheat-protected".into())));
+            diags.retain(|d| {
+                d.code != Some(NumberOrString::String(analysis::CHEAT_PROTECTED.into()))
+            });
         }
         self.docs
             .lock()
@@ -138,10 +140,21 @@ impl LanguageServer for Backend {
         ))))
     }
 
-    async fn semantic_tokens_full(&self, p: SemanticTokensParams) -> Result<Option<SemanticTokensResult>> {
-        let Some(text) = self.text(&p.text_document.uri) else { return Ok(None) };
+    async fn semantic_tokens_full(
+        &self,
+        p: SemanticTokensParams,
+    ) -> Result<Option<SemanticTokensResult>> {
+        let Some(text) = self.text(&p.text_document.uri) else {
+            return Ok(None);
+        };
         let data = analysis::semantic_tokens(&text, &self.index(&text));
-        Ok(Some(SemanticTokens { result_id: None, data }.into()))
+        Ok(Some(
+            SemanticTokens {
+                result_id: None,
+                data,
+            }
+            .into(),
+        ))
     }
 
     async fn completion_resolve(&self, item: CompletionItem) -> Result<CompletionItem> {

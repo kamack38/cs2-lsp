@@ -20,20 +20,29 @@ pub struct Command {
     pub enumeration: BTreeMap<i64, String>,
     #[serde(default)]
     pub disabled: Vec<i64>,
-    /// "obsolete" (the game says so) or "removed" (in the 2023 wiki list, gone from the current cvarlist).
-    pub status: Option<String>,
+    /// `None` while the command is current.
+    pub status: Option<Status>,
     pub replacement: Option<String>,
     pub source: String,
 }
 
-#[derive(Deserialize, Debug, PartialEq, Clone, Copy)]
+#[derive(Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Cvar,
     Command,
 }
 
-#[derive(Deserialize, Debug, PartialEq, Clone, Copy)]
+#[derive(Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// Still in the game, but its description says OBSOLETE.
+    Obsolete,
+    /// Gone from the current cvarlist (listed in `data/removed.json`).
+    Removed,
+}
+
+#[derive(Deserialize, Debug, PartialEq, Eq, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 pub enum Type {
     Bool,
@@ -43,10 +52,10 @@ pub enum Type {
 
 impl Command {
     pub fn is_obsolete(&self) -> bool {
-        self.status.as_deref() == Some("obsolete")
+        self.status == Some(Status::Obsolete)
     }
     pub fn is_removed(&self) -> bool {
-        self.status.as_deref() == Some("removed")
+        self.status == Some(Status::Removed)
     }
     /// Obsolete or removed: shown struck through and sorted last.
     pub fn is_outdated(&self) -> bool {
